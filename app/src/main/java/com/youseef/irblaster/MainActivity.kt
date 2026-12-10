@@ -236,9 +236,95 @@ class MainActivity : Activity() {
             isEnabled = !usbManager.hasPermission(device)
             setOnClickListener { requestUsbPermission(device) }
         }
+        val probe = Button(this).apply {
+            text = "اختبار اتصال القطعة"
+            isEnabled = usbManager.hasPermission(device)
+            setOnClickListener { runHandshakeProbe(device, this) }
+        }
         card.addView(details)
         card.addView(action)
+        card.addView(probe)
         deviceList.addView(card, matchWrap(10))
+    }
+
+
+    private fun runHandshakeProbe(device: UsbDevice, button: Button) {
+        if (!usbManager.hasPermission(device)) {
+            status.text = "امنح إذن USB أولاً."
+            return
+        }
+        val usbInterface = (0 until device.interfaceCount)
+            .map { device.getInterface(it) }
+            .firstOrNull { intf ->
+                (0 until intf.endpointCount).any {
+                    intf.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                        intf.getEndpoint(it).direction == UsbConstants.USB_DIR_OUT
+                } && (0 until intf.endpointCount).any {
+                    intf.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK &&
+                        intf.getEndpoint(it).direction == UsbConstants.USB_DIR_IN
+                }
+            }
+        if (usbInterface == null) {
+            status.text = "لم يتم العثور على منفذي Bulk للإرسال والاستقبال."
+            return
+        }
+        val outEndpoint = (0 until usbInterface.endpointCount)
+            .map { usbInterface.getEndpoint(it) }
+            .first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT }
+        val inEndpoint = (0 until usbInterface.endpointCount)
+            .map { usbInterface.getEndpoint(it) }
+            .first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_IN }
+
+        button.isEnabled = false
+        button.text = "جارٍ اختبار الاتصال..."
+        status.text = "جارٍ اختبار المصافحة مع القطعة..."
+        Thread {
+            val result = try {
+                val connection = usbManager.openDevice(device)
+                    ?: throw IllegalStateException("تعذر فتح اتصال USB")
+                try {
+                    if (!connection.claimInterface(usbInterface, true)) {
+                        throw IllegalStateException("تعذر حجز واجهة USB")
+                    }
+                    val hello = byteArrayOf(0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte())
+                    val sent = connection.bulkTransfer(outEndpoint, hello, hello.size, 500)
+                    if (sent != hello.size) {
+                        "فشل إرسال أمر التعريف (النتيجة: " + sent + ")."
+                    } else {
+                        val response = ByteArray(64)
+                        val received = connection.bulkTransfer(inEndpoint, response, response.size, 500)
+                        if (received <= 0) {
+                            "تم إرسال أمر التعريف، لكن لم يصل رد من القطعة خلال 500ms."
+                        } else {
+                            val bytes = response.copyOf(received)
+                            val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                            val validHello = received >= 4 &&
+                                bytes.take(4).all { (it.toInt() and 0xFF) == 0xFC }
+                            if (validHello) {
+                                val ack = byteArrayOf(0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte())
+                                val ackSent = connection.bulkTransfer(outEndpoint, ack, ack.size, 500)
+                                "وصل رد التعريف: " + hex + "\nتم إرسال إقرار المصافحة: " +
+                                    if (ackSent == ack.size) "نجح." else "لم يكتمل."
+                            } else {
+                                "وصلت بيانات، لكنها لا تطابق رد المصافحة المتوقع: " + hex
+                            }
+                        }
+                    }
+                } finally {
+                    try { connection.releaseInterface(usbInterface) } catch (_: Exception) {}
+                    connection.close()
+                }
+            } catch (e: Exception) {
+                "تعذر اختبار الاتصال: " + (e.message ?: "خطأ غير معروف")
+            }
+            runOnUiThread {
+                button.isEnabled = usbManager.hasPermission(device)
+                button.text = "إعادة اختبار اتصال القطعة"
+                status.text = result
+                lastReport += "\n\nنتيجة اختبار المصافحة\n" + result
+                Toast.makeText(this, "انتهى اختبار الاتصال", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
     }
 
     private fun addLine(message: String) {

@@ -570,9 +570,13 @@ class MainActivity : Activity() {
         if (saved.isNullOrBlank()) { status.text = "لا توجد إشارة محفوظة. تعلّم إشارة أولاً."; return }
         val timings = try { saved.split(",").map { it.trim().toInt() } }
         catch (_: Exception) { status.text = "بيانات الإشارة المحفوظة غير صالحة."; return }
-        if (timings.size < 4 || timings.size % 2 != 0 || timings.any { it <= 0 || it > 200000 }) {
-            status.text = "الإشارة غير مكتملة أو تحتوي توقيتات غير صالحة."; return
+        // Captured D552 streams can contain zero-length placeholders and an
+        // unmatched final mark. Normalize these instead of rejecting valid captures.
+        val normalizedTimings = timings.filter { it in 1..200000 }.toMutableList()
+        if (normalizedTimings.size < 4) {
+            status.text = "الإشارة المحفوظة قصيرة جداً بعد إزالة القيم الصفرية. أعد التعلّم مع الضغط على زر الريموت مرة واحدة."; return
         }
+        if (normalizedTimings.size % 2 != 0) normalizedTimings.add(10000)
         if (!usbManager.hasPermission(device)) { status.text = "إذن USB غير ممنوح."; return }
         val intf = (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull { item ->
             (0 until item.endpointCount).any { item.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK && item.getEndpoint(it).direction == UsbConstants.USB_DIR_OUT } &&
@@ -598,7 +602,7 @@ class MainActivity : Activity() {
                     val ack = ByteArray(4) { 0xFA.toByte() }
                     if (connection.bulkTransfer(outEp, ack, ack.size, 500) != 4) throw IllegalStateException("فشل إقرار المصافحة")
                     Thread.sleep(50)
-                    val frames = encodeD552Frames(38000, timings)
+                    val frames = encodeD552Frames(38000, normalizedTimings)
                     for ((index, frame) in frames.withIndex()) {
                         val sent = connection.bulkTransfer(outEp, frame, frame.size, 1000)
                         if (sent != frame.size) throw IllegalStateException("لم يكتمل إرسال إطار ${index + 1}: $sent/${frame.size}")
@@ -609,7 +613,7 @@ class MainActivity : Activity() {
                     val ackCount = connection.bulkTransfer(inEp, response, response.size, 250)
                     val ackText = if (ackCount >= 4 && response.take(4).all { it == 0xFF.toByte() })
                         "وصل تأكيد القطعة FF FF FF FF." else "لم يصل تأكيد FF من القطعة؛ تم تسليم الإطارات عبر USB."
-                    "تم إرسال ${timings.size} توقيتاً في ${frames.size} إطار. $ackText اختبر استجابة التلفزيون."
+                    "تم إرسال ${normalizedTimings.size} توقيتاً في ${frames.size} إطار. $ackText اختبر استجابة التلفزيون."
                 } finally {
                     try { connection.releaseInterface(intf) } catch (_: Exception) {}
                     connection.close()

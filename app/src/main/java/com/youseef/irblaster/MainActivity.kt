@@ -259,9 +259,9 @@ class MainActivity : Activity() {
                 val frequencies = arrayOf("36 kHz", "38 kHz (الافتراضي)", "40 kHz")
                 val values = intArrayOf(36000, 38000, 40000)
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("اختبار تردد الأشعة")
-                    .setMessage("نفس الإشارة المحفوظة، مع تغيير تردد الحامل فقط.")
-                    .setItems(frequencies) { _, which ->
+                    .setTitle("اختر تردد الأشعة")
+                    .setSingleChoiceItems(frequencies, 1) { dialog, which ->
+                        dialog.dismiss()
                         sendSavedSignal(device, this, frequencyHz = values[which])
                     }
                     .setNegativeButton("إلغاء", null)

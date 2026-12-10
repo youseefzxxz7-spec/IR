@@ -482,6 +482,18 @@ class MainActivity : Activity() {
     }
 
 
+    // Drain stale input packets before starting a fresh protocol exchange.
+    private fun drainUsbInput(connection: android.hardware.usb.UsbDeviceConnection, endpoint: android.hardware.usb.UsbEndpoint): Int {
+        var drained = 0
+        val packet = ByteArray(64)
+        while (true) {
+            val count = connection.bulkTransfer(endpoint, packet, packet.size, 10)
+            if (count <= 0) break
+            drained += count
+        }
+        return drained
+    }
+
     // D552 transmit encoder, following the published ElkSmart/Ocrustar protocol.
     private fun mangleByte(value: Int): Int {
         var v = value and 0xFF
@@ -597,6 +609,7 @@ class MainActivity : Activity() {
                 val connection = usbManager.openDevice(device) ?: throw IllegalStateException("تعذر فتح USB")
                 try {
                     if (!connection.claimInterface(intf, true)) throw IllegalStateException("تعذر حجز واجهة USB")
+                    val staleBytes = drainUsbInput(connection, inEp)
                     val hello = ByteArray(4) { 0xFC.toByte() }
                     if (connection.bulkTransfer(outEp, hello, hello.size, 500) != 4) throw IllegalStateException("فشل إرسال التعريف")
                     val reply = ByteArray(64)
@@ -613,11 +626,23 @@ class MainActivity : Activity() {
                         Thread.sleep(2)
                     }
                     Thread.sleep(50)
-                    val response = ByteArray(64)
-                    val ackCount = connection.bulkTransfer(inEp, response, response.size, 250)
-                    val ackText = if (ackCount >= 4 && response.take(4).all { it == 0xFF.toByte() })
-                        "وصل تأكيد القطعة FF FF FF FF." else "لم يصل تأكيد FF من القطعة؛ تم تسليم الإطارات عبر USB."
-                    "تم إرسال ${normalizedTimings.size} توقيتاً في ${frames.size} إطار. $ackText اختبر استجابة التلفزيون."
+                    val responseBytes = java.io.ByteArrayOutputStream()
+                    val responseDeadline = System.currentTimeMillis() + 250L
+                    while (System.currentTimeMillis() < responseDeadline) {
+                        val response = ByteArray(64)
+                        val count = connection.bulkTransfer(inEp, response, response.size, 40)
+                        if (count > 0) responseBytes.write(response, 0, count)
+                    }
+                    val response = responseBytes.toByteArray()
+                    val responseHex = response.take(32).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                    val hasAck = response.size >= 4 && response[0] == 0xFF.toByte() &&
+                        response[1] == 0xFF.toByte() && response[2] == 0xFF.toByte() && response[3] == 0xFF.toByte()
+                    val ackText = if (hasAck) "وصل تأكيد القطعة FF FF FF FF."
+                        else if (response.isEmpty()) "لم يصل أي رد من القطعة بعد الإرسال."
+                        else "وصل رد غير متوقع من القطعة: $responseHex"
+                    "تم إرسال ${normalizedTimings.size} توقيتاً في ${frames.size} إطار. $ackText\n" +
+                        "تفريغ بيانات قديمة قبل المصافحة: $staleBytes بايت.\n" +
+                        "أحجام الإطارات: " + frames.joinToString(",") { it.size.toString() }
                 } finally {
                     try { connection.releaseInterface(intf) } catch (_: Exception) {}
                     connection.close()

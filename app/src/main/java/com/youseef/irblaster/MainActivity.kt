@@ -1,6 +1,7 @@
 package com.youseef.irblaster
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -17,10 +18,13 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : Activity() {
     private lateinit var usbManager: UsbManager
@@ -258,12 +262,18 @@ class MainActivity : Activity() {
             isEnabled = hasSavedSignal
             setOnClickListener { showSavedSignalDiagnostics() }
         }
+        val library = Button(this).apply {
+            text = "مكتبة الأجهزة والأزرار"
+            isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195
+            setOnClickListener { showRemoteLibrary(device) }
+        }
         card.addView(details)
         card.addView(action)
         card.addView(probe)
         card.addView(learn)
         card.addView(analyze)
         card.addView(send)
+        card.addView(library)
         deviceList.addView(card, matchWrap(10))
     }
 
@@ -348,7 +358,7 @@ class MainActivity : Activity() {
     }
 
 
-    private fun startLearning(device: UsbDevice, button: Button) {
+    private fun startLearning(device: UsbDevice, button: Button, libraryProfileId: String? = null, libraryButtonName: String? = null) {
         if (!usbManager.hasPermission(device)) {
             status.text = "إذن USB غير ممنوح."
             return
@@ -467,6 +477,9 @@ class MainActivity : Activity() {
                     .putString("last_signal", encoded)
                     .putLong("last_signal_time", System.currentTimeMillis())
                     .apply()
+                if (!libraryProfileId.isNullOrBlank() && !libraryButtonName.isNullOrBlank()) {
+                    saveLibraryButton(libraryProfileId, libraryButtonName, encoded, 38000)
+                }
                 "تم حفظ الإشارة بنجاح. عدد التوقيتات: " + timings.size +
                     "\nالتردد الافتراضي للإرسال: 38000 Hz"
             } catch (e: Exception) {
@@ -609,8 +622,8 @@ class MainActivity : Activity() {
         return frames
     }
 
-    private fun sendSavedSignal(device: UsbDevice, button: Button) {
-        val saved = getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null)
+    private fun sendSavedSignal(device: UsbDevice, button: Button, signalOverride: String? = null, signalLabel: String? = null) {
+        val saved = signalOverride ?: getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null)
         if (saved.isNullOrBlank()) { status.text = "لا توجد إشارة محفوظة. تعلّم إشارة أولاً."; return }
         val timings = try { saved.split(",").map { it.trim().toInt() } }
         catch (_: Exception) { status.text = "بيانات الإشارة المحفوظة غير صالحة."; return }
@@ -632,7 +645,7 @@ class MainActivity : Activity() {
         val inEp = (0 until intf.endpointCount).map { intf.getEndpoint(it) }.first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_IN }
         button.isEnabled = false
         button.text = "جارٍ إرسال الإشارة..."
-        status.text = "جارٍ إرسال الإشارة المحفوظة بتردد 38000 Hz..."
+        status.text = "جارٍ إرسال ${signalLabel ?: "الإشارة المحفوظة"} بتردد 38000 Hz..."
         Thread {
             val result = try {
                 val connection = usbManager.openDevice(device) ?: throw IllegalStateException("تعذر فتح USB")
@@ -685,13 +698,81 @@ class MainActivity : Activity() {
             } catch (e: Exception) { "تعذّر الإرسال: " + (e.message ?: "خطأ غير معروف") }
             runOnUiThread {
                 button.isEnabled = usbManager.hasPermission(device)
-                button.text = "إرسال آخر إشارة محفوظة"
+                button.text = if (signalLabel == null) "إرسال آخر إشارة محفوظة" else "إرسال ${signalLabel}"
                 status.text = result
                 lastReport += "\\n\\nنتيجة الإرسال\\n" + result
                 copyButton.isEnabled = true
                 Toast.makeText(this, if (result.startsWith("تم إرسال")) "انتهى إرسال الإشارة" else "فشل إرسال الإشارة", Toast.LENGTH_LONG).show()
             }
         }.start()
+    }
+
+
+    private fun libraryPrefs() = getSharedPreferences("ir_library", Context.MODE_PRIVATE)
+    private fun loadRemoteProfiles(): JSONArray = try { JSONArray(libraryPrefs().getString("profiles", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+    private fun saveRemoteProfiles(profiles: JSONArray) { libraryPrefs().edit().putString("profiles", profiles.toString()).apply() }
+    private fun findRemoteProfile(profiles: JSONArray, id: String): JSONObject? {
+        for (i in 0 until profiles.length()) {
+            val item = profiles.optJSONObject(i) ?: continue
+            if (item.optString("id") == id) return item
+        }
+        return null
+    }
+    private fun showRemoteLibrary(device: UsbDevice) {
+        val profiles = loadRemoteProfiles()
+        val labels = ArrayList<String>()
+        labels.add("＋ إضافة جهاز جديد")
+        for (i in 0 until profiles.length()) labels.add(profiles.optJSONObject(i)?.optString("name", "جهاز بدون اسم") ?: "جهاز")
+        AlertDialog.Builder(this).setTitle("مكتبة الأجهزة").setItems(labels.toTypedArray()) { _, which ->
+            if (which == 0) promptNewRemote()
+            else profiles.optJSONObject(which - 1)?.let { showRemoteProfile(device, it.optString("id")) }
+        }.setNegativeButton("إغلاق", null).show()
+    }
+    private fun promptNewRemote() {
+        val input = EditText(this).apply { hint = "مثال: مكيف الصالة أو تلفاز Samsung" }
+        AlertDialog.Builder(this).setTitle("إضافة جهاز").setMessage("اكتب اسماً يميّز هذا الجهاز.").setView(input)
+            .setPositiveButton("حفظ") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) Toast.makeText(this, "اكتب اسم الجهاز أولاً.", Toast.LENGTH_SHORT).show()
+                else {
+                    val profiles = loadRemoteProfiles()
+                    profiles.put(JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("name", name).put("buttons", JSONArray()).put("createdAt", System.currentTimeMillis()))
+                    saveRemoteProfiles(profiles)
+                    Toast.makeText(this, "تمت إضافة $name إلى المكتبة.", Toast.LENGTH_SHORT).show()
+                }
+            }.setNegativeButton("إلغاء", null).show()
+    }
+    private fun showRemoteProfile(device: UsbDevice, profileId: String) {
+        val profile = findRemoteProfile(loadRemoteProfiles(), profileId) ?: return
+        val buttons = profile.optJSONArray("buttons") ?: JSONArray()
+        val labels = ArrayList<String>()
+        for (i in 0 until buttons.length()) labels.add(buttons.optJSONObject(i)?.optString("name", "زر") ?: "زر")
+        labels.add("＋ تعلّم زر جديد")
+        AlertDialog.Builder(this).setTitle(profile.optString("name", "جهاز") + " • الأزرار")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which == buttons.length()) promptLibraryButtonName(device, profileId)
+                else {
+                    val item = buttons.optJSONObject(which) ?: return@setItems
+                    sendSavedSignal(device, Button(this), item.optString("timings"), item.optString("name", "زر"))
+                }
+            }.setPositiveButton("رجوع") { _, _ -> showRemoteLibrary(device) }.setNegativeButton("إغلاق", null).show()
+    }
+    private fun promptLibraryButtonName(device: UsbDevice, profileId: String) {
+        val input = EditText(this).apply { hint = "مثال: تشغيل، إيقاف، رفع الحرارة" }
+        AlertDialog.Builder(this).setTitle("اسم الزر").setMessage("سمّ الزر الذي ستتعلمه من الريموت الأصلي.").setView(input)
+            .setPositiveButton("بدء التعلّم") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isEmpty()) Toast.makeText(this, "اكتب اسم الزر أولاً.", Toast.LENGTH_SHORT).show()
+                else startLearning(device, Button(this), profileId, name)
+            }.setNegativeButton("إلغاء", null).show()
+    }
+    private fun saveLibraryButton(profileId: String, buttonName: String, timings: String, frequency: Int) {
+        val profiles = loadRemoteProfiles()
+        val profile = findRemoteProfile(profiles, profileId) ?: return
+        val buttons = profile.optJSONArray("buttons") ?: JSONArray()
+        buttons.put(JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("name", buttonName).put("timings", timings).put("frequency", frequency).put("capturedAt", System.currentTimeMillis()))
+        profile.put("buttons", buttons)
+        saveRemoteProfiles(profiles)
     }
 
     private fun showSavedSignalDiagnostics() {

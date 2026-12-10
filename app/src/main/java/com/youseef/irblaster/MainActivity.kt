@@ -386,10 +386,14 @@ class MainActivity : Activity() {
                 val hello = byteArrayOf(0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte())
                 if (connection.bulkTransfer(outEp, hello, hello.size, 500) != hello.size)
                     throw IllegalStateException("تعذر إرسال أمر التعريف")
-                val authReply = ByteArray(64)
-                val authCount = connection.bulkTransfer(inEp, authReply, authReply.size, 500)
-                if (authCount < 6 || authReply[0] != 0xFC.toByte() || authReply[4] != 0x70.toByte() || authReply[5] != 0x01.toByte())
-                    throw IllegalStateException("رد تعريف D552 غير متوقع")
+                val authReply = readUsbResponse(connection, inEp, 6, 700)
+                val authCount = authReply.size
+                if (authCount < 6 || authReply[0] != 0xFC.toByte() || authReply[1] != 0xFC.toByte() ||
+                    authReply[2] != 0xFC.toByte() || authReply[3] != 0xFC.toByte() ||
+                    authReply[4] != 0x70.toByte() || authReply[5] != 0x01.toByte()) {
+                    val raw = authReply.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                    throw IllegalStateException("رد تعريف D552 غير متوقع (عدد البايتات: $authCount؛ الرد: $raw)")
+                }
                 val ack = byteArrayOf(0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte())
                 if (connection.bulkTransfer(outEp, ack, ack.size, 500) != ack.size)
                     throw IllegalStateException("لم يكتمل إقرار المصافحة")
@@ -492,6 +496,23 @@ class MainActivity : Activity() {
             drained += count
         }
         return drained
+    }
+
+    // Collect a possibly fragmented USB IN response until the expected byte count or timeout.
+    private fun readUsbResponse(
+        connection: android.hardware.usb.UsbDeviceConnection,
+        endpoint: android.hardware.usb.UsbEndpoint,
+        expectedBytes: Int,
+        timeoutMs: Long
+    ): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (output.size() < expectedBytes && System.currentTimeMillis() < deadline) {
+            val packet = ByteArray(64)
+            val count = connection.bulkTransfer(endpoint, packet, packet.size, 80)
+            if (count > 0) output.write(packet, 0, count)
+        }
+        return output.toByteArray()
     }
 
     // D552 transmit encoder, following the published ElkSmart/Ocrustar protocol.
@@ -612,10 +633,12 @@ class MainActivity : Activity() {
                     val staleBytes = drainUsbInput(connection, inEp)
                     val hello = ByteArray(4) { 0xFC.toByte() }
                     if (connection.bulkTransfer(outEp, hello, hello.size, 500) != 4) throw IllegalStateException("فشل إرسال التعريف")
-                    val reply = ByteArray(64)
-                    val n = connection.bulkTransfer(inEp, reply, reply.size, 500)
-                    if (n < 6 || !reply.take(4).all { it == 0xFC.toByte() } || reply[4] != 0x70.toByte() || reply[5] != 0x01.toByte())
-                        throw IllegalStateException("رد تعريف D552 غير متوقع")
+                    val reply = readUsbResponse(connection, inEp, 6, 700)
+                    val n = reply.size
+                    if (n < 6 || !reply.take(4).all { it == 0xFC.toByte() } || reply[4] != 0x70.toByte() || reply[5] != 0x01.toByte()) {
+                        val raw = reply.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                        throw IllegalStateException("رد تعريف D552 غير متوقع (عدد البايتات: $n؛ الرد: $raw)")
+                    }
                     val ack = ByteArray(4) { 0xFA.toByte() }
                     if (connection.bulkTransfer(outEp, ack, ack.size, 500) != 4) throw IllegalStateException("فشل إقرار المصافحة")
                     Thread.sleep(50)

@@ -117,9 +117,25 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF202838.toInt())
         }
         val name = device.productName ?: device.deviceName
+        val interfaceDetails = (0 until device.interfaceCount).joinToString("\n") { index ->
+            val usbInterface = device.getInterface(index)
+            val endpoints = (0 until usbInterface.endpointCount).joinToString { endpointIndex ->
+                val endpoint = usbInterface.getEndpoint(endpointIndex)
+                val direction = if (endpoint.direction == 0) "OUT" else "IN"
+                val type = when (endpoint.type) {
+                    0 -> "control"
+                    1 -> "isochronous"
+                    2 -> "bulk"
+                    3 -> "interrupt"
+                    else -> "unknown"
+                }
+                "$direction/$type"
+            }
+            "Interface $index: class=${usbInterface.interfaceClass}, subclass=${usbInterface.interfaceSubclass}, protocol=${usbInterface.interfaceProtocol}, endpoints=[$endpoints]"
+        }
         val details = TextView(this).apply {
-            text = "$name\nVendor ID: ${device.vendorId}   Product ID: ${device.productId}\nInterfaces: ${device.interfaceCount}"
-            textSize = 14f
+            text = "$name\nVendor ID: ${device.vendorId}   Product ID: ${device.productId}\nInterfaces: ${device.interfaceCount}\n$interfaceDetails"
+            textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
         }
         val action = Button(this).apply {

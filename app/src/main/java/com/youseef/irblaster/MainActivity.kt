@@ -614,9 +614,10 @@ class MainActivity : Activity() {
         if (saved.isNullOrBlank()) { status.text = "لا توجد إشارة محفوظة. تعلّم إشارة أولاً."; return }
         val timings = try { saved.split(",").map { it.trim().toInt() } }
         catch (_: Exception) { status.text = "بيانات الإشارة المحفوظة غير صالحة."; return }
-        // Captured D552 streams can contain zero-length placeholders and an
-        // unmatched final mark. Normalize these instead of rejecting valid captures.
-        val normalizedTimings = timings.filter { it in 1..200000 }.toMutableList()
+        // Preserve zero-length timing placeholders: D552 pairs timings by position,
+        // so filtering zero values shifts mark/space alignment and corrupts the signal.
+        // The reference encoder clamps negative values to zero and pads an odd final mark.
+        val normalizedTimings = timings.map { it.coerceAtLeast(0) }.toMutableList()
         if (normalizedTimings.size < 4) {
             status.text = "الإشارة المحفوظة قصيرة جداً بعد إزالة القيم الصفرية. أعد التعلّم مع الضغط على زر الريموت مرة واحدة."; return
         }

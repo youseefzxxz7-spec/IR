@@ -476,12 +476,35 @@ class MainActivity : Activity() {
                     }
                 }
                 if (timings.size < 4) throw IllegalStateException("الإشارة المستلمة قصيرة جداً")
+                val zeroCount = timings.count { it == 0 }
+                val tinyCount = timings.count { it in 0..16 }
+                val positiveCount = timings.count { it > 0 }
+                // Protect the last saved signal from a clearly incomplete/noisy capture.
+                val suspiciousCapture = timings.size < 24 ||
+                    (timings.size < 40 && zeroCount >= 3 && zeroCount * 4 >= timings.size) ||
+                    (timings.size < 40 && tinyCount * 2 >= timings.size)
+                if (suspiciousCapture) {
+                    val previousExists = !getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+                        .getString("last_signal", null).isNullOrBlank()
+                    throw IllegalStateException(
+                        "وصل إطار خام كامل ($expected بايت)، لكن الالتقاط قصير أو مليء بتوقيتات شبه صفرية: " +
+                            "${timings.size} توقيتاً، ${positiveCount} موجباً، ${zeroCount} صفراً، ${tinyCount} ≤16µs. " +
+                            (if (previousExists) "حافظنا على الإشارة السابقة ولم نستبدلها." else "لم نحفظ العينة المشكوك فيها.") +
+                            " قرّب الريموت من القطعة وكرر الضغط مرة واحدة."
+                    )
+                }
                 val encoded = timings.joinToString(",")
-                getSharedPreferences("ir_signals", Context.MODE_PRIVATE).edit()
+                val prefs = getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+                val previousSignal = prefs.getString("last_signal", null)
+                if (!previousSignal.isNullOrBlank()) {
+                    prefs.edit()
+                        .putString("previous_signal_backup", previousSignal)
+                        .putLong("previous_signal_backup_time", prefs.getLong("last_signal_time", 0L))
+                        .apply()
+                }
+                prefs.edit()
                     .putString("last_signal", encoded)
                     .putLong("last_signal_time", System.currentTimeMillis())
-                    .apply()
-                getSharedPreferences("ir_signals", Context.MODE_PRIVATE).edit()
                     .putString("last_signal_raw_payload", rawPayloadHex)
                     .putString("last_signal_raw_frame", rawFrameHex)
                     .putInt("last_signal_raw_length", expected)

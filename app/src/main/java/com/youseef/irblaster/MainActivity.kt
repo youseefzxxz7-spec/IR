@@ -851,12 +851,15 @@ class MainActivity : Activity() {
             append("توقيتات طويلة (أكثر من 2032 µs): ").append(longCount).append("\n")
             append("أقصر توقيت موجب: ").append(valid.minOrNull() ?: 0).append(" µs\n")
             append("أطول توقيت: ").append(timings.maxOrNull() ?: 0).append(" µs\n")
-            append("عدد التوقيتات الفردي: ").append(if (valid.size % 2 == 0) "لا" else "نعم").append("\n")
+            append("عدد التوقيتات الفردي: ").append(if (timings.size % 2 == 0) "لا" else "نعم").append("\n")
             append("أول 24 قيمة بالميكروثانية:\n").append(firstValues).append("\n")
+            append("كامل التوقيتات بالميكروثانية (").append(timings.size).append("):\n")
+            append(timings.joinToString(", ")).append("\n")
             append("بايتات البيانات الخام المستلمة: ").append(rawBytes.size).append("\n")
             append("عدد بايتات 00 الخام: ").append(rawZeroCount).append("\n")
             append("عدد بايتات FF الخام (تجميع overflow): ").append(rawOverflowCount).append("\n")
-            append("أول 48 بايت خام (Hex):\n").append(if (rawPreview.isEmpty()) "غير متوفر لهذه الإشارة القديمة" else rawPreview)
+            append("أول 48 بايت خام (Hex):\n").append(if (rawPreview.isEmpty()) "غير متوفر لهذه الإشارة القديمة" else rawPreview).append("\n")
+            append("كامل البيانات الخام (Hex):\n").append(if (rawBytes.isEmpty()) "غير متوفر لهذه الإشارة القديمة" else rawBytes.joinToString(" ") { "%02X".format(it) })
         }
         status.text = report
         lastReport += "\n\n" + report

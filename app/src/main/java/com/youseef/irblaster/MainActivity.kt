@@ -255,7 +255,18 @@ class MainActivity : Activity() {
         val send = Button(this).apply {
             text = "إرسال آخر إشارة محفوظة"
             isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195 && hasSavedSignal
-            setOnClickListener { sendSavedSignal(device, this) }
+            setOnClickListener {
+                val frequencies = arrayOf("36 kHz", "38 kHz (الافتراضي)", "40 kHz")
+                val values = intArrayOf(36000, 38000, 40000)
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("اختبار تردد الأشعة")
+                    .setMessage("نفس الإشارة المحفوظة، مع تغيير تردد الحامل فقط.")
+                    .setItems(frequencies) { _, which ->
+                        sendSavedSignal(device, this, frequencyHz = values[which])
+                    }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
+            }
         }
         val analyze = Button(this).apply {
             text = "تحليل الإشارة المحفوظة"

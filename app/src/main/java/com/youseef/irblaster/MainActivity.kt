@@ -722,21 +722,21 @@ class MainActivity : Activity() {
             "yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()
         ).format(java.util.Date(savedAt)) else "غير معروف"
         val report = buildString {
-            append("تحليل الإشارة المحفوظة\\n")
-            append("مصدر البيانات: آخر تعلّم محفوظ (لم يتم تعديله)\\n")
-            append("وقت الالتقاط: ").append(dateText).append("\\n")
-            append("إجمالي التوقيتات: ").append(timings.size).append("\\n")
-            append("توقيتات موجبة: ").append(valid.size).append("\\n")
-            append("قيم صفرية أو سالبة: ").append(timings.size - valid.size).append("\\n")
-            append("توقيتات قصيرة (حتى 2032 µs): ").append(shortCount).append("\\n")
-            append("توقيتات طويلة (أكثر من 2032 µs): ").append(longCount).append("\\n")
-            append("أقصر توقيت موجب: ").append(valid.minOrNull() ?: 0).append(" µs\\n")
-            append("أطول توقيت: ").append(timings.maxOrNull() ?: 0).append(" µs\\n")
-            append("عدد التوقيتات الفردي: ").append(if (valid.size % 2 == 0) "لا" else "نعم").append("\\n")
-            append("أول 24 قيمة بالميكروثانية:\\n").append(firstValues)
+            append("تحليل الإشارة المحفوظة\n")
+            append("مصدر البيانات: آخر تعلّم محفوظ (لم يتم تعديله)\n")
+            append("وقت الالتقاط: ").append(dateText).append("\n")
+            append("إجمالي التوقيتات: ").append(timings.size).append("\n")
+            append("توقيتات موجبة: ").append(valid.size).append("\n")
+            append("قيم صفرية أو سالبة: ").append(timings.size - valid.size).append("\n")
+            append("توقيتات قصيرة (حتى 2032 µs): ").append(shortCount).append("\n")
+            append("توقيتات طويلة (أكثر من 2032 µs): ").append(longCount).append("\n")
+            append("أقصر توقيت موجب: ").append(valid.minOrNull() ?: 0).append(" µs\n")
+            append("أطول توقيت: ").append(timings.maxOrNull() ?: 0).append(" µs\n")
+            append("عدد التوقيتات الفردي: ").append(if (valid.size % 2 == 0) "لا" else "نعم").append("\n")
+            append("أول 24 قيمة بالميكروثانية:\n").append(firstValues)
         }
         status.text = report
-        lastReport += "\\n\\n" + report
+        lastReport += "\n\n" + report
         copyButton.isEnabled = true
     }
 

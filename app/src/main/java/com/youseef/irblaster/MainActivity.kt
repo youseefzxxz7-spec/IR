@@ -471,6 +471,8 @@ class MainActivity : Activity() {
             runOnUiThread {
                 button.isEnabled = usbManager.hasPermission(device)
                 button.text = "تعلّم إشارة ريموت"
+                // Rebuild device controls so the send button sees the newly saved signal.
+                refreshDevices()
                 status.text = result
                 lastReport += "\n\nنتيجة التعلّم\n" + result
                 copyButton.isEnabled = true

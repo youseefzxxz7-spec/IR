@@ -246,10 +246,17 @@ class MainActivity : Activity() {
             isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195
             setOnClickListener { startLearning(device, this) }
         }
+        val send = Button(this).apply {
+            text = "إرسال آخر إشارة محفوظة"
+            isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195 &&
+                !getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null).isNullOrBlank()
+            setOnClickListener { sendSavedSignal(device, this) }
+        }
         card.addView(details)
         card.addView(action)
         card.addView(probe)
         card.addView(learn)
+        card.addView(send)
         deviceList.addView(card, matchWrap(10))
     }
 
@@ -468,6 +475,151 @@ class MainActivity : Activity() {
                 lastReport += "\n\nنتيجة التعلّم\n" + result
                 copyButton.isEnabled = true
                 Toast.makeText(this, if (result.startsWith("تم حفظ")) "تم حفظ الإشارة" else "لم يكتمل التعلّم", Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+
+    // D552 transmit encoder, following the published ElkSmart/Ocrustar protocol.
+    private fun mangleByte(value: Int): Int {
+        var v = value and 0xFF
+        var reversed = 0
+        repeat(8) { reversed = (reversed shl 1) or (v and 1); v = v ushr 1 }
+        return reversed.inv() and 0xFF
+    }
+
+    private fun encodeTiming(value: Int): List<Int> {
+        if (value <= 2032) {
+            val q = if (value == 0 || value == 1) value else kotlin.math.floor(value / 16.0 + 0.5).toInt()
+            return listOf(q and 0xFF)
+        }
+        val out = ArrayList<Int>()
+        var raw = value
+        while (true) {
+            var b = raw and 0x7F
+            raw = raw ushr 7
+            if (raw != 0) b = b or 0x80
+            if ((b and 0xFF) == 0xFF) b = 0xFE
+            out.add(b and 0xFF)
+            if (raw == 0) break
+        }
+        return out
+    }
+
+    private fun compressD552(timings: List<Int>): ByteArray {
+        val pairs = timings.indices.step(2).map { i ->
+            timings[i].coerceAtLeast(0) to if (i + 1 < timings.size) timings[i + 1].coerceAtLeast(0) else 10000
+        }
+        if (pairs.isEmpty()) return byteArrayOf()
+        val counts = pairs.groupingBy { it }.eachCount()
+        val top = counts.entries.sortedByDescending { it.value }.take(2).map { it.key }.toMutableList()
+        if (top.size == 1) top.add(top[0])
+        top.sortBy { it.first + it.second }
+        val pair0 = top[0]
+        val pair1 = top[1]
+        val out = ArrayList<Int>()
+        out.addAll(encodeTiming(pair1.first)); out.addAll(encodeTiming(pair1.second))
+        out.addAll(encodeTiming(pair0.first)); out.addAll(encodeTiming(pair0.second))
+        out.addAll(listOf(0xFF, 0xFF, 0xFF))
+        pairs.forEach { pair ->
+            when (pair) {
+                pair0 -> out.add(0)
+                pair1 -> out.add(1)
+                else -> { out.addAll(encodeTiming(pair.first)); out.addAll(encodeTiming(pair.second)) }
+            }
+        }
+        return ByteArray(out.size) { out[it].toByte() }
+    }
+
+    private fun checksumFrame(bytes: ByteArray): Byte {
+        val sum = bytes.take(62).sumOf { it.toInt() and 0xFF }
+        val raw = (sum and 0xF0) or ((sum ushr 8) and 0x0F)
+        return mangleByte(raw).toByte()
+    }
+
+    private fun encodeD552Frames(freqHz: Int, timings: List<Int>): List<ByteArray> {
+        val payload = compressD552(timings)
+        val f = freqHz + 0x7FFFF
+        val message = ArrayList<Byte>()
+        repeat(4) { message.add(0xFF.toByte()) }
+        message.add(mangleByte(f ushr 8).toByte())
+        message.add(mangleByte(f ushr 16).toByte())
+        message.add(mangleByte(f).toByte())
+        message.add(mangleByte(payload.size ushr 8).toByte())
+        message.add(mangleByte(payload.size).toByte())
+        payload.forEach { message.add(it) }
+        val frames = ArrayList<ByteArray>()
+        var offset = 0
+        while (offset < message.size) {
+            val size = minOf(62, message.size - offset)
+            if (size == 62) {
+                val frame = ByteArray(63)
+                for (i in 0 until 62) frame[i] = message[offset + i]
+                frame[62] = checksumFrame(frame)
+                frames.add(frame)
+            } else frames.add(ByteArray(size) { message[offset + it] })
+            offset += size
+        }
+        return frames
+    }
+
+    private fun sendSavedSignal(device: UsbDevice, button: Button) {
+        val saved = getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null)
+        if (saved.isNullOrBlank()) { status.text = "لا توجد إشارة محفوظة. تعلّم إشارة أولاً."; return }
+        val timings = try { saved.split(",").map { it.trim().toInt() } }
+        catch (_: Exception) { status.text = "بيانات الإشارة المحفوظة غير صالحة."; return }
+        if (timings.size < 4 || timings.size % 2 != 0 || timings.any { it <= 0 || it > 200000 }) {
+            status.text = "الإشارة غير مكتملة أو تحتوي توقيتات غير صالحة."; return
+        }
+        if (!usbManager.hasPermission(device)) { status.text = "إذن USB غير ممنوح."; return }
+        val intf = (0 until device.interfaceCount).map { device.getInterface(it) }.firstOrNull { item ->
+            (0 until item.endpointCount).any { item.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK && item.getEndpoint(it).direction == UsbConstants.USB_DIR_OUT } &&
+            (0 until item.endpointCount).any { item.getEndpoint(it).type == UsbConstants.USB_ENDPOINT_XFER_BULK && item.getEndpoint(it).direction == UsbConstants.USB_DIR_IN }
+        }
+        if (intf == null) { status.text = "منافذ Bulk المطلوبة غير موجودة."; return }
+        val outEp = (0 until intf.endpointCount).map { intf.getEndpoint(it) }.first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT }
+        val inEp = (0 until intf.endpointCount).map { intf.getEndpoint(it) }.first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_IN }
+        button.isEnabled = false
+        button.text = "جارٍ إرسال الإشارة..."
+        status.text = "جارٍ إرسال الإشارة المحفوظة بتردد 38000 Hz..."
+        Thread {
+            val result = try {
+                val connection = usbManager.openDevice(device) ?: throw IllegalStateException("تعذر فتح USB")
+                try {
+                    if (!connection.claimInterface(intf, true)) throw IllegalStateException("تعذر حجز واجهة USB")
+                    val hello = ByteArray(4) { 0xFC.toByte() }
+                    if (connection.bulkTransfer(outEp, hello, hello.size, 500) != 4) throw IllegalStateException("فشل إرسال التعريف")
+                    val reply = ByteArray(64)
+                    val n = connection.bulkTransfer(inEp, reply, reply.size, 500)
+                    if (n < 6 || !reply.take(4).all { it == 0xFC.toByte() } || reply[4] != 0x70.toByte() || reply[5] != 0x01.toByte())
+                        throw IllegalStateException("رد تعريف D552 غير متوقع")
+                    val ack = ByteArray(4) { 0xFA.toByte() }
+                    if (connection.bulkTransfer(outEp, ack, ack.size, 500) != 4) throw IllegalStateException("فشل إقرار المصافحة")
+                    Thread.sleep(50)
+                    val frames = encodeD552Frames(38000, timings)
+                    for ((index, frame) in frames.withIndex()) {
+                        val sent = connection.bulkTransfer(outEp, frame, frame.size, 1000)
+                        if (sent != frame.size) throw IllegalStateException("لم يكتمل إرسال إطار ${index + 1}: $sent/${frame.size}")
+                        Thread.sleep(2)
+                    }
+                    Thread.sleep(50)
+                    val response = ByteArray(64)
+                    val ackCount = connection.bulkTransfer(inEp, response, response.size, 250)
+                    val ackText = if (ackCount >= 4 && response.take(4).all { it == 0xFF.toByte() })
+                        "وصل تأكيد القطعة FF FF FF FF." else "لم يصل تأكيد FF من القطعة؛ تم تسليم الإطارات عبر USB."
+                    "تم إرسال ${timings.size} توقيتاً في ${frames.size} إطار. $ackText اختبر استجابة التلفزيون."
+                } finally {
+                    try { connection.releaseInterface(intf) } catch (_: Exception) {}
+                    connection.close()
+                }
+            } catch (e: Exception) { "تعذّر الإرسال: " + (e.message ?: "خطأ غير معروف") }
+            runOnUiThread {
+                button.isEnabled = usbManager.hasPermission(device)
+                button.text = "إرسال آخر إشارة محفوظة"
+                status.text = result
+                lastReport += "\\n\\nنتيجة الإرسال\\n" + result
+                copyButton.isEnabled = true
+                Toast.makeText(this, if (result.startsWith("تم إرسال")) "انتهى إرسال الإشارة" else "فشل إرسال الإشارة", Toast.LENGTH_LONG).show()
             }
         }.start()
     }

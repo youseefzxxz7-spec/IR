@@ -658,9 +658,15 @@ class MainActivity : Activity() {
                     }
                     val response = responseBytes.toByteArray()
                     val responseHex = response.take(32).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
-                    val hasAck = response.size >= 4 && response[0] == 0xFF.toByte() &&
-                        response[1] == 0xFF.toByte() && response[2] == 0xFF.toByte() && response[3] == 0xFF.toByte()
-                    val ackText = if (hasAck) "وصل تأكيد القطعة FF FF FF FF."
+                    val ackOffset = (0..(response.size - 4).coerceAtLeast(-1)).firstOrNull { offset ->
+                        response[offset] == 0xFF.toByte() && response[offset + 1] == 0xFF.toByte() &&
+                            response[offset + 2] == 0xFF.toByte() && response[offset + 3] == 0xFF.toByte()
+                    }
+                    val hasAck = ackOffset != null
+                    val prefix = if (hasAck && ackOffset!! > 0)
+                        "سبقت التأكيد بيانات إضافية: " + response.copyOfRange(0, ackOffset).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) } + ". "
+                        else ""
+                    val ackText = if (hasAck) prefix + "وصل تأكيد القطعة FF FF FF FF عند الموضع $ackOffset."
                         else if (response.isEmpty()) "لم يصل أي رد من القطعة بعد الإرسال."
                         else "وصل رد غير متوقع من القطعة: $responseHex"
                     "تم إرسال ${normalizedTimings.size} توقيتاً في ${frames.size} إطار. $ackText\n" +

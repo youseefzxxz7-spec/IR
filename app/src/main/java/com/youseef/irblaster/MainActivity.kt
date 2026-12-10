@@ -622,7 +622,7 @@ class MainActivity : Activity() {
         return frames
     }
 
-    private fun sendSavedSignal(device: UsbDevice, button: Button, signalOverride: String? = null, signalLabel: String? = null) {
+    private fun sendSavedSignal(device: UsbDevice, button: Button, signalOverride: String? = null, signalLabel: String? = null, frequencyHz: Int = 38000) {
         val saved = signalOverride ?: getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null)
         if (saved.isNullOrBlank()) { status.text = "لا توجد إشارة محفوظة. تعلّم إشارة أولاً."; return }
         val timings = try { saved.split(",").map { it.trim().toInt() } }
@@ -645,7 +645,7 @@ class MainActivity : Activity() {
         val inEp = (0 until intf.endpointCount).map { intf.getEndpoint(it) }.first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_IN }
         button.isEnabled = false
         button.text = "جارٍ إرسال الإشارة..."
-        status.text = "جارٍ إرسال ${signalLabel ?: "الإشارة المحفوظة"} بتردد 38000 Hz..."
+        status.text = "جارٍ إرسال ${signalLabel ?: "الإشارة المحفوظة"} بتردد ${frequencyHz} Hz..."
         Thread {
             val result = try {
                 val connection = usbManager.openDevice(device) ?: throw IllegalStateException("تعذر فتح USB")
@@ -663,7 +663,7 @@ class MainActivity : Activity() {
                     val ack = ByteArray(4) { 0xFA.toByte() }
                     if (connection.bulkTransfer(outEp, ack, ack.size, 500) != 4) throw IllegalStateException("فشل إقرار المصافحة")
                     Thread.sleep(50)
-                    val frames = encodeD552Frames(38000, normalizedTimings)
+                    val frames = encodeD552Frames(frequencyHz.coerceIn(20000, 60000), normalizedTimings)
                     for ((index, frame) in frames.withIndex()) {
                         val sent = connection.bulkTransfer(outEp, frame, frame.size, 1000)
                         if (sent != frame.size) throw IllegalStateException("لم يكتمل إرسال إطار ${index + 1}: $sent/${frame.size}")
@@ -753,7 +753,7 @@ class MainActivity : Activity() {
                 if (which == buttons.length()) promptLibraryButtonName(device, profileId)
                 else {
                     val item = buttons.optJSONObject(which) ?: return@setItems
-                    sendSavedSignal(device, Button(this), item.optString("timings"), item.optString("name", "زر"))
+                    sendSavedSignal(device, Button(this), item.optString("timings"), item.optString("name", "زر"), item.optInt("frequency", 38000))
                 }
             }.setPositiveButton("رجوع") { _, _ -> showRemoteLibrary(device) }.setNegativeButton("إغلاق", null).show()
     }

@@ -665,19 +665,17 @@ class MainActivity : Activity() {
                     }
                     val response = responseBytes.toByteArray()
                     val responseHex = response.take(32).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
-                    val ackOffset = (0..(response.size - 4).coerceAtLeast(-1)).firstOrNull { offset ->
-                        response[offset] == 0xFF.toByte() && response[offset + 1] == 0xFF.toByte() &&
-                            response[offset + 2] == 0xFF.toByte() && response[offset + 3] == 0xFF.toByte()
+                    val responseText = if (response.isEmpty()) {
+                        "لم يصل رد بعد الإرسال؛ هذا لا يثبت وحده فشل إرسال الأشعة."
+                    } else {
+                        "وصل رد من القطعة: $responseHex. هذا رد حالة غير موثق كتأكيد لاستقبال الأشعة."
                     }
-                    val hasAck = ackOffset != null
-                    val prefix = if (hasAck && ackOffset!! > 0)
-                        "سبقت التأكيد بيانات إضافية: " + response.copyOfRange(0, ackOffset).joinToString(" ") { "%02X".format(it.toInt() and 0xFF) } + ". "
-                        else ""
-                    val ackText = if (hasAck) prefix + "وصل تأكيد القطعة FF FF FF FF عند الموضع $ackOffset."
-                        else if (response.isEmpty()) "لم يصل أي رد من القطعة بعد الإرسال."
-                        else "وصل رد غير متوقع من القطعة: $responseHex"
-                    "تم إرسال ${normalizedTimings.size} توقيتاً في ${frames.size} إطار. $ackText\n" +
-                        "تفريغ بيانات قديمة قبل المصافحة: $staleBytes بايت.\n" +
+                    val fullFrames = frames.count { it.size == 63 }
+                    val finalFrameSize = frames.lastOrNull()?.size ?: 0
+                    "اكتمل إرسال البيانات عبر USB: ${normalizedTimings.size} توقيتاً في ${frames.size} إطار.\\n" +
+                        responseText + "\\n" +
+                        "الإطارات الكاملة ذات checksum: $fullFrames؛ حجم الإطار الأخير: $finalFrameSize بايت.\\n" +
+                        "تفريغ بيانات قديمة قبل المصافحة: $staleBytes بايت.\\n" +
                         "أحجام الإطارات: " + frames.joinToString(",") { it.size.toString() }
                 } finally {
                     try { connection.releaseInterface(intf) } catch (_: Exception) {}

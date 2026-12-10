@@ -457,14 +457,18 @@ class MainActivity : Activity() {
                             }
                         }
                     }
-                    if (expected >= 0 && bytes.size >= expected + 6) break
+                    if (expected >= 0 && received.size() >= expected + 6) break
                 }
                 val all = received.toByteArray()
                 if (expected < 0 || all.size < expected + 6) throw IllegalStateException("لم تصل إشارة كاملة خلال 15 ثانية")
+                val rawFrame = all.copyOfRange(0, expected + 6)
+                val rawPayload = all.copyOfRange(6, expected + 6)
+                val rawPayloadHex = rawPayload.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+                val rawFrameHex = rawFrame.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
                 val timings = ArrayList<Int>()
                 var carry = 0
-                for (i in 6 until 6 + expected) {
-                    val v = all[i].toInt() and 0xFF
+                for (byte in rawPayload) {
+                    val v = byte.toInt() and 0xFF
                     if (v == 0xFF) carry += 0xFF0
                     else {
                         timings.add(v * 16 + carry)
@@ -477,8 +481,14 @@ class MainActivity : Activity() {
                     .putString("last_signal", encoded)
                     .putLong("last_signal_time", System.currentTimeMillis())
                     .apply()
+                getSharedPreferences("ir_signals", Context.MODE_PRIVATE).edit()
+                    .putString("last_signal_raw_payload", rawPayloadHex)
+                    .putString("last_signal_raw_frame", rawFrameHex)
+                    .putInt("last_signal_raw_length", expected)
+                    .putLong("last_signal_raw_time", System.currentTimeMillis())
+                    .apply()
                 if (!libraryProfileId.isNullOrBlank() && !libraryButtonName.isNullOrBlank()) {
-                    saveLibraryButton(libraryProfileId, libraryButtonName, encoded, 38000)
+                    saveLibraryButton(libraryProfileId, libraryButtonName, encoded, 38000, rawPayloadHex, rawFrameHex)
                 }
                 "تم حفظ الإشارة بنجاح. عدد التوقيتات: " + timings.size +
                     "\nالتردد الافتراضي للإرسال: 38000 Hz"
@@ -766,11 +776,11 @@ class MainActivity : Activity() {
                 else startLearning(device, Button(this), profileId, name)
             }.setNegativeButton("إلغاء", null).show()
     }
-    private fun saveLibraryButton(profileId: String, buttonName: String, timings: String, frequency: Int) {
+    private fun saveLibraryButton(profileId: String, buttonName: String, timings: String, frequency: Int, rawPayloadHex: String, rawFrameHex: String) {
         val profiles = loadRemoteProfiles()
         val profile = findRemoteProfile(profiles, profileId) ?: return
         val buttons = profile.optJSONArray("buttons") ?: JSONArray()
-        buttons.put(JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("name", buttonName).put("timings", timings).put("frequency", frequency).put("capturedAt", System.currentTimeMillis()))
+        buttons.put(JSONObject().put("id", java.util.UUID.randomUUID().toString()).put("name", buttonName).put("timings", timings).put("frequency", frequency).put("rawPayloadHex", rawPayloadHex).put("rawFrameHex", rawFrameHex).put("capturedAt", System.currentTimeMillis()))
         profile.put("buttons", buttons)
         saveRemoteProfiles(profiles)
     }
@@ -796,7 +806,13 @@ class MainActivity : Activity() {
         val shortCount = valid.count { it <= 2032 }
         val longCount = valid.count { it > 2032 }
         val firstValues = timings.take(24).joinToString(", ")
-        val savedAt = getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+        val prefs = getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+        val rawHex = prefs.getString("last_signal_raw_payload", null)
+        val rawBytes = if (!rawHex.isNullOrBlank()) rawHex.chunked(2).mapNotNull { it.toIntOrNull(16) } else emptyList()
+        val rawZeroCount = rawBytes.count { it == 0 }
+        val rawOverflowCount = rawBytes.count { it == 255 }
+        val rawPreview = rawBytes.take(48).joinToString(" ") { "%02X".format(it) }
+        val savedAt = prefs
             .getLong("last_signal_time", 0L)
         val dateText = if (savedAt > 0L) java.text.SimpleDateFormat(
             "yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()
@@ -813,7 +829,11 @@ class MainActivity : Activity() {
             append("أقصر توقيت موجب: ").append(valid.minOrNull() ?: 0).append(" µs\n")
             append("أطول توقيت: ").append(timings.maxOrNull() ?: 0).append(" µs\n")
             append("عدد التوقيتات الفردي: ").append(if (valid.size % 2 == 0) "لا" else "نعم").append("\n")
-            append("أول 24 قيمة بالميكروثانية:\n").append(firstValues)
+            append("أول 24 قيمة بالميكروثانية:\n").append(firstValues).append("\n")
+            append("بايتات البيانات الخام المستلمة: ").append(rawBytes.size).append("\n")
+            append("عدد بايتات 00 الخام: ").append(rawZeroCount).append("\n")
+            append("عدد بايتات FF الخام (تجميع overflow): ").append(rawOverflowCount).append("\n")
+            append("أول 48 بايت خام (Hex):\n").append(if (rawPreview.isEmpty()) "غير متوفر لهذه الإشارة القديمة" else rawPreview)
         }
         status.text = report
         lastReport += "\n\n" + report

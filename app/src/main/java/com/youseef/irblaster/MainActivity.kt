@@ -491,8 +491,12 @@ class MainActivity : Activity() {
     }
 
     private fun encodeTiming(value: Int): List<Int> {
+        // D552 uses two regimes: short timings are stored in 16us ticks,
+        // but long timings must be LEB128-encoded as RAW microseconds.
+        // Prescaling long values as well makes AC leader/gap timings ~16x short.
         if (value <= 2032) {
-            val q = if (value == 0 || value == 1) value else kotlin.math.floor(value / 16.0 + 0.5).toInt()
+            val q = if (value == 0 || value == 1) value
+                else kotlin.math.floor(value / 16.0 + 0.5).toInt()
             return listOf(q and 0xFF)
         }
         val out = ArrayList<Int>()

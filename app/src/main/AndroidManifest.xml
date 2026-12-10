@@ -3,10 +3,13 @@
     <application
         android:allowBackup="true"
         android:label="IR Blaster"
+        android:icon="@drawable/ir_launcher"
+        android:roundIcon="@drawable/ir_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:label="IR Blaster">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

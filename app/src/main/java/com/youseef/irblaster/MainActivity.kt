@@ -241,9 +241,15 @@ class MainActivity : Activity() {
             isEnabled = usbManager.hasPermission(device)
             setOnClickListener { runHandshakeProbe(device, this) }
         }
+        val learn = Button(this).apply {
+            text = "تعلّم إشارة ريموت"
+            isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195
+            setOnClickListener { startLearning(device, this) }
+        }
         card.addView(details)
         card.addView(action)
         card.addView(probe)
+        card.addView(learn)
         deviceList.addView(card, matchWrap(10))
     }
 
@@ -323,6 +329,125 @@ class MainActivity : Activity() {
                 status.text = result
                 lastReport += "\n\nنتيجة اختبار المصافحة\n" + result
                 Toast.makeText(this, "انتهى اختبار الاتصال", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
+
+    private fun startLearning(device: UsbDevice, button: Button) {
+        if (!usbManager.hasPermission(device)) {
+            status.text = "إذن USB غير ممنوح."
+            return
+        }
+        if (device.vendorId != 0x045C || device.productId != 0x0195) {
+            status.text = "هذه النسخة مهيأة حالياً لقطعة D552 ذات PID 0195 فقط."
+            return
+        }
+        val usbInterface = (0 until device.interfaceCount)
+            .map { device.getInterface(it) }
+            .firstOrNull { intf ->
+                (0 until intf.endpointCount).any {
+                    val ep = intf.getEndpoint(it)
+                    ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.direction == UsbConstants.USB_DIR_OUT
+                } && (0 until intf.endpointCount).any {
+                    val ep = intf.getEndpoint(it)
+                    ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK && ep.direction == UsbConstants.USB_DIR_IN
+                }
+            }
+        if (usbInterface == null) {
+            status.text = "منافذ Bulk المطلوبة غير موجودة."
+            return
+        }
+        val outEp = (0 until usbInterface.endpointCount).map { usbInterface.getEndpoint(it) }
+            .first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT }
+        val inEp = (0 until usbInterface.endpointCount).map { usbInterface.getEndpoint(it) }
+            .first { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_IN }
+
+        button.isEnabled = false
+        button.text = "جارٍ التعلّم..."
+        status.text = "وجّه الريموت نحو القطعة واضغط الزر مرة واحدة خلال 15 ثانية."
+        Thread {
+            var connection: android.hardware.usb.UsbDeviceConnection? = null
+            var claimed = false
+            var learningStarted = false
+            val result = try {
+                connection = usbManager.openDevice(device) ?: throw IllegalStateException("تعذر فتح USB")
+                if (!connection.claimInterface(usbInterface, true)) throw IllegalStateException("تعذر حجز واجهة USB")
+                claimed = true
+
+                // Re-authenticate on this fresh USB connection before sending learn commands.
+                val hello = byteArrayOf(0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte(), 0xFC.toByte())
+                if (connection.bulkTransfer(outEp, hello, hello.size, 500) != hello.size)
+                    throw IllegalStateException("تعذر إرسال أمر التعريف")
+                val authReply = ByteArray(64)
+                val authCount = connection.bulkTransfer(inEp, authReply, authReply.size, 500)
+                if (authCount < 6 || authReply[0] != 0xFC.toByte() || authReply[4] != 0x70.toByte() || authReply[5] != 0x01.toByte())
+                    throw IllegalStateException("رد تعريف D552 غير متوقع")
+                val ack = byteArrayOf(0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte(), 0xFA.toByte())
+                if (connection.bulkTransfer(outEp, ack, ack.size, 500) != ack.size)
+                    throw IllegalStateException("لم يكتمل إقرار المصافحة")
+
+                val start = byteArrayOf(0xFE.toByte(), 0xFE.toByte(), 0xFE.toByte(), 0xFE.toByte())
+                if (connection.bulkTransfer(outEp, start, start.size, 500) != start.size)
+                    throw IllegalStateException("تعذر بدء وضع التعلّم")
+                learningStarted = true
+
+                val received = java.io.ByteArrayOutputStream()
+                var expected = -1
+                val deadline = System.currentTimeMillis() + 15000L
+                while (System.currentTimeMillis() < deadline) {
+                    val packet = ByteArray(64)
+                    val count = connection.bulkTransfer(inEp, packet, packet.size, 350)
+                    if (count <= 0) continue
+                    received.write(packet, 0, count)
+                    val bytes = received.toByteArray()
+                    if (expected < 0 && bytes.size >= 6) {
+                        if (bytes[0] != 0xFE.toByte() || bytes[1] != 0xFE.toByte() ||
+                            bytes[2] != 0xFE.toByte() || bytes[3] != 0xFE.toByte()) {
+                            throw IllegalStateException("وصلت بيانات لا تطابق ترويسة التعلّم")
+                        }
+                        expected = ((bytes[4].toInt() and 0xFF) shl 8) or (bytes[5].toInt() and 0xFF)
+                        if (expected <= 0 || expected > 16384) throw IllegalStateException("طول إشارة غير صالح: " + expected)
+                    }
+                    if (expected >= 0 && bytes.size >= expected + 6) break
+                }
+                val all = received.toByteArray()
+                if (expected < 0 || all.size < expected + 6) throw IllegalStateException("لم تصل إشارة كاملة خلال 15 ثانية")
+                val timings = ArrayList<Int>()
+                var carry = 0
+                for (i in 6 until 6 + expected) {
+                    val v = all[i].toInt() and 0xFF
+                    if (v == 0xFF) carry += 0xFF0
+                    else {
+                        timings.add(v * 16 + carry)
+                        carry = 0
+                    }
+                }
+                if (timings.size < 4) throw IllegalStateException("الإشارة المستلمة قصيرة جداً")
+                val encoded = timings.joinToString(",")
+                getSharedPreferences("ir_signals", Context.MODE_PRIVATE).edit()
+                    .putString("last_signal", encoded)
+                    .putLong("last_signal_time", System.currentTimeMillis())
+                    .apply()
+                "تم حفظ الإشارة بنجاح. عدد التوقيتات: " + timings.size +
+                    "\nالتردد الافتراضي للإرسال: 38000 Hz"
+            } catch (e: Exception) {
+                "تعذّر التعلّم: " + (e.message ?: "خطأ غير معروف")
+            } finally {
+                if (learningStarted && connection != null) {
+                    val stop = byteArrayOf(0xFD.toByte(), 0xFD.toByte(), 0xFD.toByte(), 0xFD.toByte())
+                    try { connection.bulkTransfer(outEp, stop, stop.size, 500) } catch (_: Exception) {}
+                }
+                if (claimed) try { connection?.releaseInterface(usbInterface) } catch (_: Exception) {}
+                try { connection?.close() } catch (_: Exception) {}
+            }
+            runOnUiThread {
+                button.isEnabled = usbManager.hasPermission(device)
+                button.text = "تعلّم إشارة ريموت"
+                status.text = result
+                lastReport += "\n\nنتيجة التعلّم\n" + result
+                copyButton.isEnabled = true
+                Toast.makeText(this, if (result.startsWith("تم حفظ")) "تم حفظ الإشارة" else "لم يكتمل التعلّم", Toast.LENGTH_LONG).show()
             }
         }.start()
     }

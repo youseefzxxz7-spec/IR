@@ -402,12 +402,32 @@ class MainActivity : Activity() {
                     received.write(packet, 0, count)
                     val bytes = received.toByteArray()
                     if (expected < 0 && bytes.size >= 6) {
-                        if (bytes[0] != 0xFE.toByte() || bytes[1] != 0xFE.toByte() ||
-                            bytes[2] != 0xFE.toByte() || bytes[3] != 0xFE.toByte()) {
-                            throw IllegalStateException("وصلت بيانات لا تطابق ترويسة التعلّم")
+                        // Some firmware revisions may emit a short status/ack packet
+                        // before the actual learn frame. Search the accumulated stream
+                        // for the FE x4 frame marker instead of assuming offset zero.
+                        var headerAt = -1
+                        for (p in 0..(bytes.size - 4)) {
+                            if (bytes[p] == 0xFE.toByte() && bytes[p + 1] == 0xFE.toByte() &&
+                                bytes[p + 2] == 0xFE.toByte() && bytes[p + 3] == 0xFE.toByte()) {
+                                headerAt = p
+                                break
+                            }
                         }
-                        expected = ((bytes[4].toInt() and 0xFF) shl 8) or (bytes[5].toInt() and 0xFF)
-                        if (expected <= 0 || expected > 16384) throw IllegalStateException("طول إشارة غير صالح: " + expected)
+                        if (headerAt >= 0 && bytes.size >= headerAt + 6) {
+                            expected = ((bytes[headerAt + 4].toInt() and 0xFF) shl 8) or
+                                (bytes[headerAt + 5].toInt() and 0xFF)
+                            if (expected <= 0 || expected > 16384) {
+                                val prefix = bytes.take(minOf(bytes.size, 24))
+                                    .joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+                                throw IllegalStateException("طول إشارة غير صالح: " + expected + "؛ البيانات: " + prefix)
+                            }
+                            if (headerAt > 0) {
+                                // Discard leading status bytes; retain the complete learn frame.
+                                val frame = bytes.copyOfRange(headerAt, bytes.size)
+                                received.reset()
+                                received.write(frame)
+                            }
+                        }
                     }
                     if (expected >= 0 && bytes.size >= expected + 6) break
                 }

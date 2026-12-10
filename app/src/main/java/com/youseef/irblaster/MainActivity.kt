@@ -11,6 +11,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -30,8 +31,8 @@ class MainActivity : Activity() {
                     val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
                     val device = usbDeviceExtra(intent)
                     status.text = if (granted && device != null)
-                        "USB permission granted. Protocol detection is the next step."
-                    else "USB permission was not granted."
+                        "تم منح إذن USB. الخطوة التالية هي التعرف على بروتوكول القطعة."
+                    else "لم يتم منح إذن USB."
                     refreshDevices()
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED,
@@ -47,6 +48,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.layoutDirection = View.LAYOUT_DIRECTION_RTL
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         buildUi()
         val filter = IntentFilter().apply {
@@ -62,31 +64,38 @@ class MainActivity : Activity() {
     private fun buildUi() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(24, 28, 24, 24)
             setBackgroundColor(0xFF10131B.toInt())
         }
         val title = TextView(this).apply {
-            text = "IR BLASTER"
-            textSize = 26f
+            text = "مستكشف الأشعة تحت الحمراء"
+            textSize = 25f
             setTextColor(0xFFFFFFFF.toInt())
+            gravity = Gravity.RIGHT
         }
         status = TextView(this).apply {
-            text = "Connect your ELKSMART USB IR device."
+            text = "وصّل قطعة ELKSMART بالأشعة تحت الحمراء عبر USB."
             textSize = 15f
             setTextColor(0xFFB9C4D5.toInt())
+            gravity = Gravity.RIGHT
             setPadding(0, 12, 0, 18)
         }
         val scan = Button(this).apply {
-            text = "SCAN USB DEVICES"
+            text = "فحص أجهزة USB"
             setOnClickListener { refreshDevices() }
         }
         val heading = TextView(this).apply {
-            text = "DETECTED HARDWARE"
-            textSize = 13f
+            text = "الأجهزة المكتشفة"
+            textSize = 16f
             setTextColor(0xFF8FA8D8.toInt())
+            gravity = Gravity.RIGHT
             setPadding(0, 22, 0, 10)
         }
-        deviceList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        deviceList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
         root.addView(title)
         root.addView(status)
         root.addView(scan)
@@ -100,11 +109,11 @@ class MainActivity : Activity() {
         deviceList.removeAllViews()
         val devices = usbManager.deviceList.values.toList()
         if (devices.isEmpty()) {
-            addLine("No USB device detected. Connect the IR blaster using an OTG adapter.")
-            status.text = "Waiting for USB hardware."
+            addLine("لم يتم العثور على جهاز USB. وصّل قطعة الأشعة باستخدام محوّل OTG.")
+            status.text = "بانتظار توصيل القطعة."
             return
         }
-        status.text = "${devices.size} USB device(s) detected."
+        status.text = "تم اكتشاف ${devices.size} جهاز USB."
         devices.forEach { device ->
             addDeviceCard(device)
         }
@@ -113,6 +122,7 @@ class MainActivity : Activity() {
     private fun addDeviceCard(device: UsbDevice) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(16, 14, 16, 14)
             setBackgroundColor(0xFF202838.toInt())
         }
@@ -121,25 +131,26 @@ class MainActivity : Activity() {
             val usbInterface = device.getInterface(index)
             val endpoints = (0 until usbInterface.endpointCount).joinToString { endpointIndex ->
                 val endpoint = usbInterface.getEndpoint(endpointIndex)
-                val direction = if (endpoint.direction == 0) "OUT" else "IN"
+                val direction = if (endpoint.direction == 0) "إرسال OUT" else "استقبال IN"
                 val type = when (endpoint.type) {
-                    0 -> "control"
-                    1 -> "isochronous"
-                    2 -> "bulk"
-                    3 -> "interrupt"
-                    else -> "unknown"
+                    0 -> "تحكم"
+                    1 -> "متزامن"
+                    2 -> "نقل جماعي"
+                    3 -> "مقاطعة"
+                    else -> "غير معروف"
                 }
-                "$direction/$type"
+                "$direction / $type"
             }
-            "Interface $index: class=${usbInterface.interfaceClass}, subclass=${usbInterface.interfaceSubclass}, protocol=${usbInterface.interfaceProtocol}, endpoints=[$endpoints]"
+            "الواجهة $index: الفئة=${usbInterface.interfaceClass}، الفئة الفرعية=${usbInterface.interfaceSubclass}، البروتوكول=${usbInterface.interfaceProtocol}، المنافذ=[$endpoints]"
         }
         val details = TextView(this).apply {
-            text = "$name\nVendor ID: ${device.vendorId}   Product ID: ${device.productId}\nInterfaces: ${device.interfaceCount}\n$interfaceDetails"
+            text = "اسم الجهاز: $name\nمعرّف الشركة (VID): ${device.vendorId}   معرّف المنتج (PID): ${device.productId}\nعدد الواجهات: ${device.interfaceCount}\n$interfaceDetails"
             textSize = 13f
+            gravity = Gravity.RIGHT
             setTextColor(0xFFFFFFFF.toInt())
         }
         val action = Button(this).apply {
-            text = if (usbManager.hasPermission(device)) "USB PERMISSION GRANTED" else "REQUEST USB ACCESS"
+            text = if (usbManager.hasPermission(device)) "تم منح إذن USB" else "السماح بالوصول إلى USB"
             isEnabled = !usbManager.hasPermission(device)
             setOnClickListener { requestUsbPermission(device) }
         }
@@ -155,7 +166,7 @@ class MainActivity : Activity() {
             text = message
             textSize = 14f
             setTextColor(0xFFB9C4D5.toInt())
-            gravity = Gravity.START
+            gravity = Gravity.RIGHT
             setPadding(0, 8, 0, 8)
         }
         deviceList.addView(line)
@@ -167,7 +178,7 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pendingIntent = PendingIntent.getBroadcast(this, 0, intent, flags)
         usbManager.requestPermission(device, pendingIntent)
-        status.text = "Waiting for Android USB permission…"
+        status.text = "بانتظار موافقتك على إذن USB من أندرويد..."
     }
 
     override fun onDestroy() {

@@ -246,16 +246,23 @@ class MainActivity : Activity() {
             isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195
             setOnClickListener { startLearning(device, this) }
         }
+        val hasSavedSignal = !getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+            .getString("last_signal", null).isNullOrBlank()
         val send = Button(this).apply {
             text = "إرسال آخر إشارة محفوظة"
-            isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195 &&
-                !getSharedPreferences("ir_signals", Context.MODE_PRIVATE).getString("last_signal", null).isNullOrBlank()
+            isEnabled = usbManager.hasPermission(device) && device.vendorId == 0x045C && device.productId == 0x0195 && hasSavedSignal
             setOnClickListener { sendSavedSignal(device, this) }
+        }
+        val analyze = Button(this).apply {
+            text = "تحليل الإشارة المحفوظة"
+            isEnabled = hasSavedSignal
+            setOnClickListener { showSavedSignalDiagnostics() }
         }
         card.addView(details)
         card.addView(action)
         card.addView(probe)
         card.addView(learn)
+        card.addView(analyze)
         card.addView(send)
         deviceList.addView(card, matchWrap(10))
     }
@@ -686,6 +693,51 @@ class MainActivity : Activity() {
                 Toast.makeText(this, if (result.startsWith("تم إرسال")) "انتهى إرسال الإشارة" else "فشل إرسال الإشارة", Toast.LENGTH_LONG).show()
             }
         }.start()
+    }
+
+    private fun showSavedSignalDiagnostics() {
+        val saved = getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+            .getString("last_signal", null)
+        if (saved.isNullOrBlank()) {
+            status.text = "لا توجد إشارة محفوظة لتحليلها."
+            return
+        }
+        val timings = try {
+            saved.split(",").map { it.trim().toInt() }
+        } catch (_: Exception) {
+            status.text = "تعذر تحليل البيانات: يوجد رقم غير صالح في الإشارة المحفوظة."
+            return
+        }
+        if (timings.isEmpty()) {
+            status.text = "الإشارة المحفوظة فارغة."
+            return
+        }
+        val valid = timings.filter { it > 0 }
+        val shortCount = valid.count { it <= 2032 }
+        val longCount = valid.count { it > 2032 }
+        val firstValues = timings.take(24).joinToString(", ")
+        val savedAt = getSharedPreferences("ir_signals", Context.MODE_PRIVATE)
+            .getLong("last_signal_time", 0L)
+        val dateText = if (savedAt > 0L) java.text.SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()
+        ).format(java.util.Date(savedAt)) else "غير معروف"
+        val report = buildString {
+            append("تحليل الإشارة المحفوظة\\n")
+            append("مصدر البيانات: آخر تعلّم محفوظ (لم يتم تعديله)\\n")
+            append("وقت الالتقاط: ").append(dateText).append("\\n")
+            append("إجمالي التوقيتات: ").append(timings.size).append("\\n")
+            append("توقيتات موجبة: ").append(valid.size).append("\\n")
+            append("قيم صفرية أو سالبة: ").append(timings.size - valid.size).append("\\n")
+            append("توقيتات قصيرة (حتى 2032 µs): ").append(shortCount).append("\\n")
+            append("توقيتات طويلة (أكثر من 2032 µs): ").append(longCount).append("\\n")
+            append("أقصر توقيت موجب: ").append(valid.minOrNull() ?: 0).append(" µs\\n")
+            append("أطول توقيت: ").append(timings.maxOrNull() ?: 0).append(" µs\\n")
+            append("عدد التوقيتات الفردي: ").append(if (valid.size % 2 == 0) "لا" else "نعم").append("\\n")
+            append("أول 24 قيمة بالميكروثانية:\\n").append(firstValues)
+        }
+        status.text = report
+        lastReport += "\\n\\n" + report
+        copyButton.isEnabled = true
     }
 
     private fun addLine(message: String) {
